@@ -22,7 +22,7 @@ from hio.core import http
 from hio.help import decking
 from keri import help
 from keri import kering
-from keri.app import configing, forwarding, indirecting, habbing, agenting, querying
+from keri.app import configing, forwarding, indirecting, habbing, agenting, oobiing, querying
 from keri.app.httping import CESR_DESTINATION_HEADER
 from keri.app.oobiing import Oobiery
 from keri.core import coring, Salter, routing, eventing, parsing, serdering
@@ -110,7 +110,13 @@ def setup(
     db = basing.Baser(name="watopnet", base=base)
     dbDoer = BaserDoer(db)
 
-    cf = configing.Configer(name=db.name, headDirPath=headDirPath)
+    # without reopen the file is never opened and .get() returns {}, so every setting
+    # here silently fell back to its default
+    # base has to match the one the rest of the process uses, and without reopen the file
+    # is never opened at all: .get() returned {} and every setting here silently fell
+    # back to its default
+    cf = configing.Configer(name=db.name, base=base, headDirPath=headDirPath,
+                            reopen=True, clear=False)
 
     wty = Watchery(
         db,
@@ -186,6 +192,47 @@ def setup(
     return doers
 
 
+
+class WitnessedInception(doing.DoDoer):
+    """Resolve the configured witness OOBIs, then get this AID's inception receipted.
+
+    Habery queues the config's `iurls` but nothing resolves them on its own, and asking for
+    receipts before the witness endpoints are known raises ConfigurationError and takes the
+    watcher down with it. So this waits for the endpoints to appear first.
+    """
+
+    def __init__(self, hby, hab, **opts):
+        """
+        Parameters:
+            hby (Habery): keystore holding the queued OOBIs
+            hab (Hab): the watcher AID to have receipted
+        """
+        self.hby = hby
+        self.hab = hab
+        self.oobiery = oobiing.Oobiery(hby=hby)
+        super(WitnessedInception, self).__init__(
+            doers=list(self.oobiery.doers) + [doing.doify(self.receiptDo)], **opts
+        )
+
+    def receiptDo(self, tymth=None, tock=0.0, **kwa):
+        """Wait for every witness to have an endpoint, then ask them all to receipt."""
+        self.wind(tymth)
+        self.tock = tock
+        _ = (yield self.tock)
+
+        wits = list(self.hab.kever.wits)
+        while not all(self.hab.fetchUrls(wit) for wit in wits):
+            yield 1.0
+
+        receiptor = agenting.WitnessReceiptor(hby=self.hby)
+        receiptor.msgs.append(dict(pre=self.hab.pre))
+        self.extend([receiptor])
+
+        while not receiptor.cues:
+            yield self.tock
+        logger.info(f"Inception of {self.hab.pre} receipted by its witnesses")
+
+
 class Watchery(doing.DoDoer):
     """Manages the lifecycle of all active Watcher instances.
 
@@ -223,6 +270,12 @@ class Watchery(doing.DoDoer):
         self.temp = temp
         self.headPathDir = headDirPath
         self.cf = cf
+
+        # A witness forwards a reply only for an AID it witnesses, so a watcher that
+        # expects answers to its queries needs witnesses of its own. Name them in the
+        # config as `wits`, and `toad` if you want other than a supermajority.
+        self.wits = []
+        self.toad = None
         self.scheme = scheme
         self.host = host
         self.httpport = httpport
@@ -231,6 +284,8 @@ class Watchery(doing.DoDoer):
         if self.cf is not None:
             conf = self.cf.get()
             conf = conf.get("watopnet", {})
+            self.wits = list(conf.get("wits", []))
+            self.toad = conf.get("toad")
             if "dt" in conf:  # datetime of config file
                 if "curls" in conf:
                     curls = conf["curls"]
@@ -294,6 +349,7 @@ class Watchery(doing.DoDoer):
                 base=self.base,
                 temp=self.temp,
                 headDirPath=self.headPathDir,
+                cf=self.cf,
                 **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
             )
             hab = hby.habByName(wat.name)
@@ -347,11 +403,18 @@ class Watchery(doing.DoDoer):
             bran=None,
             temp=self.temp,
             headDirPath=self.headPathDir,
+            cf=self.cf,  # so the witness OOBIs in `iurls` resolve here too
             **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
         )
+        # A non-transferable AID cannot carry witnesses: its inception is a bare key with no
+        # KEL to receipt, and keri refuses the event outright. Witnesses are what let a
+        # watcher be answered, so configuring them makes its AID transferable. Without them
+        # it stays as it was.
         hab = hby.makeHab(
             name=name,
-            transferable=False,
+            transferable=bool(self.wits),
+            wits=self.wits,
+            toad=self.toad,
             **vkw(version=httping.DEFAULT_PROTOCOL_VERSION,
                   kind=eventing.Kinds.cesr),
         )
@@ -375,6 +438,13 @@ class Watchery(doing.DoDoer):
             )
         )
         hab.psr.parse(ims=msgs)
+
+        # An inception is only usable once its witnesses have receipted it: a witness will not
+        # forward for an AID whose latest event it has not signed off, and the OOBI endpoint
+        # refuses to serve one that is not fully witnessed. Receipting runs alongside rather
+        # than blocking the call, so the sentinel finds it done by the time it first polls.
+        if self.wits:
+            self.extend([WitnessedInception(hby=hby, hab=hab)])
 
         wat = basing.Wat(name=name, cid=cid, wid=hab.pre)
 
