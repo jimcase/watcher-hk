@@ -22,7 +22,7 @@ from hio.core import http
 from hio.help import decking
 from keri import help
 from keri import kering
-from keri.app import configing, indirecting, habbing, agenting, querying
+from keri.app import configing, forwarding, indirecting, habbing, agenting, querying
 from keri.app.httping import CESR_DESTINATION_HEADER
 from keri.app.oobiing import Oobiery
 from keri.core import coring, Salter, routing, eventing, parsing, serdering
@@ -834,9 +834,16 @@ class Sentinal(doing.DoDoer):
         super(Sentinal, self).__init__(doers=[doing.doify(self.watch)], **opts)
 
     def queryWitnessState(self, wit, pre, tymth):
-        """Fetch and parse a witness-hk KSN reply for an observed AID."""
-        client, clientDoer = agenting.httpClient(self.hab, wit)
+        """Ask one witness for an observed AID's key state.
 
+        witness-hk serves a plain GET /ksn and answers in the response body, which is quick
+        and is tried first. A stock keripy witness has no such route, and answers a signed
+        query instead. That reply is not returned, it is delivered, so the second path waits
+        on the key state landing in the database rather than on an HTTP body. The caller has
+        already cleared any previous notice under the same keys, so whatever appears is the
+        answer to this query.
+        """
+        client, clientDoer = agenting.httpClient(self.hab, wit)
         self.extend([clientDoer])
         try:
             client.request(
@@ -844,34 +851,60 @@ class Sentinal(doing.DoDoer):
                 path=f"/ksn?pre={pre}",
                 headers={CESR_DESTINATION_HEADER: wit},
             )
-
             responseTymer = tyming.Tymer(tymth=tymth, duration=10.0)
             while not client.responses and not responseTymer.expired:
                 yield self.tock
 
-            if not client.responses:
-                return "No response received within timeout"
-
-            rep = client.respond()
-            if rep.status != 200:
-                return f"Witness KSN query failed with HTTP {rep.status}"
-
-            try:
-                serder = serdering.SerderKERI(raw=bytes(rep.body))
-            except kering.KeriError:
-                return "No key state notice received from witness"
-
-            # Parse the returned KSN in the version it actually declares so the
-            # watcher can interoperate with both v1 and v2 witness replies
-            self.hab.psr.parseOne(
-                ims=bytearray(rep.body),
-                local=False,
-                version=serder.pvrsn,
-            )
-
-            return None
+            if client.responses:
+                rep = client.respond()
+                if rep.status == 200:
+                    try:
+                        serder = serdering.SerderKERI(raw=bytes(rep.body))
+                    except kering.KeriError:
+                        return "No key state notice received from witness"
+                    # parse in the version the reply declares, so v1 and v2 both work
+                    self.hab.psr.parseOne(
+                        ims=bytearray(rep.body), local=False, version=serder.pvrsn
+                    )
+                    return None
+                if rep.status != 404:
+                    return f"Witness KSN query failed with HTTP {rep.status}"
         finally:
             self.remove([clientDoer])
+
+        return (yield from self.queryWitnessStateSigned(wit=wit, pre=pre, tymth=tymth))
+
+    def queryWitnessStateSigned(self, wit, pre, tymth):
+        """Key state from a witness that speaks only the KERI query protocol."""
+        witer = agenting.messenger(self.hab, wit)
+        self.extend([witer])
+        try:
+            # the witness has to verify who is asking, and it delivers rather than returns
+            # the reply, so it also needs somewhere to send it
+            kel = forwarding.introduce(self.hab, wit)
+            if kel:
+                witer.msgs.append(bytearray(kel))
+
+            where = bytearray()
+            where.extend(self.hab.replyEndRole(cid=self.hab.pre, role=kering.Roles.controller))
+            for scheme in (self.hab.fetchUrls(self.hab.pre) or {}):
+                where.extend(self.hab.replyLocScheme(eid=self.hab.pre, scheme=scheme))
+            if where:
+                witer.msgs.append(where)
+
+            witer.msgs.append(
+                bytearray(self.hab.query(pre, src=wit, route="ksn", query=dict(s="0")))
+            )
+
+            responseTymer = tyming.Tymer(tymth=tymth, duration=10.0)
+            while not responseTymer.expired:
+                if self.hab.db.knas.get((pre, wit)) is not None:
+                    return None
+                yield self.tock
+
+            return "No key state notice received from witness"
+        finally:
+            self.remove([witer])
 
     def watch(self, tymth, tock=0.0, **kwa):
         """Poll each witness of the observed AID and record the key-state comparison result.
