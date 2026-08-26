@@ -627,7 +627,24 @@ class SentinalDoer(doing.DoDoer):
         self.cid = cid
         self.oobi = oobi
         self.sentinals = dict()
-        super(SentinalDoer, self).__init__(doers=[], always=True)
+
+        # One collector for this watcher, not one per sentinel. A witness answers a
+        # query by queueing the reply rather than returning it, so somebody has to
+        # poll. Inside a Sentinal it would keep it from ever finishing, and a Sentinal
+        # that never finishes is never rescheduled.
+        self.mbx = indirecting.MailboxDirector(
+            hby=hby, topics=["/receipt", "/replay", "/reply"], witnesses=False
+        )
+        self.polled = set()
+
+        super(SentinalDoer, self).__init__(doers=[self.mbx], always=True)
+
+    def pollWitness(self, wit):
+        """Collect this witness's mailbox from now on, once."""
+        if wit in self.polled:
+            return
+        self.mbx.addPoller(hab=self.hab, witness=wit)
+        self.polled.add(wit)
 
     def recur(self, tyme, deeds=None):
         """Check both observed-AID and controller tables and launch Sentinals as needed."""
@@ -652,7 +669,8 @@ class SentinalDoer(doing.DoDoer):
                 dte = helping.fromIso8601(observed.datetime)
                 if (dtnow - dte) > datetime.timedelta(seconds=self.WATCHERRETRY):
                     sentinal = Sentinal(
-                        self.hby, self.hab, oid, self.cid, self.oobi, self.db
+                        self.hby, self.hab, oid, self.cid, self.oobi, self.db,
+                        self.pollWitness,
                     )
                     self.sentinals[oid] = sentinal
                     self.extend([sentinal])
@@ -671,7 +689,8 @@ class SentinalDoer(doing.DoDoer):
                 dte = helping.fromIso8601(dater.dts)
                 if (dtnow - dte) > datetime.timedelta(seconds=self.CONTROLLERRETRY):
                     sentinal = Sentinal(
-                        self.hby, self.hab, self.cid, self.cid, self.oobi, self.db
+                        self.hby, self.hab, self.cid, self.cid, self.oobi, self.db,
+                        self.pollWitness,
                     )
                     self.sentinals[self.cid] = sentinal
                     self.extend([sentinal])
@@ -883,7 +902,7 @@ class Sentinal(doing.DoDoer):
     ``WatcherStatusEnd``.
     """
 
-    def __init__(self, hby, hab, oid, cid, oobi, db, **opts):
+    def __init__(self, hby, hab, oid, cid, oobi, db, pollWitness, **opts):
         """
         Parameters:
             hby (Habery): KERI keystore environment for this watcher
@@ -892,6 +911,7 @@ class Sentinal(doing.DoDoer):
             cid (str): qb64 AID of the controller on whose behalf the check is done
             oobi (str): OOBI URL of this watcher
             db (Baser): watopnet LMDB database for persisting query results
+            pollWitness (callable): registers a witness mailbox with the collector
             **opts: additional keyword arguments forwarded to DoDoer
         """
         self.hby = hby
@@ -900,27 +920,9 @@ class Sentinal(doing.DoDoer):
         self.cid = cid
         self.oobi = oobi
         self.db = db
+        self.pollWitness = pollWitness
 
-
-        # A witness answers a signed query by queueing the reply for whoever asked, not by
-        # returning it, so somebody has to collect it. Pollers are added per witness as they
-        # are discovered rather than up front: this watcher has no witnesses of its own, and
-        # the mailboxes that matter belong to the observed AID's.
-        self.mbx = indirecting.MailboxDirector(
-            hby=self.hby, topics=["/receipt", "/replay", "/reply"], witnesses=False
-        )
-        self.polled = set()
-
-        super(Sentinal, self).__init__(
-            doers=[self.mbx, doing.doify(self.watch)], **opts
-        )
-
-    def pollWitness(self, wit):
-        """Collect this witness's mailbox from now on, once."""
-        if wit in self.polled:
-            return
-        self.mbx.addPoller(hab=self.hab, witness=wit)
-        self.polled.add(wit)
+        super(Sentinal, self).__init__(doers=[doing.doify(self.watch)], **opts)
 
     def queryWitnessState(self, wit, pre, tymth):
         """Ask one witness for an observed AID's key state.
