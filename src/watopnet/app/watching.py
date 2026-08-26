@@ -32,6 +32,7 @@ from keri.peer import exchanging
 from keri.vdr import verifying
 from keri.vdr.eventing import Tevery
 from watopnet.core import basing, httping, oobing
+from watopnet.core.kericompat import topItemIter, vkw
 from watopnet.core.httping import HttpEnd
 
 logger = help.ogler.getLogger()
@@ -287,13 +288,13 @@ class Watchery(doing.DoDoer):
 
     def reload(self):
         """Load all watcher records from the database and instantiate Watcher doers."""
-        for _keys, wat in self.db.wats.getTopItemIter():
+        for _keys, wat in topItemIter(self.db.wats):
             hby = habbing.Habery(
                 name=wat.name,
                 base=self.base,
                 temp=self.temp,
                 headDirPath=self.headPathDir,
-                version=httping.DEFAULT_PROTOCOL_VERSION,
+                **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
             )
             hab = hby.habByName(wat.name)
 
@@ -346,13 +347,13 @@ class Watchery(doing.DoDoer):
             bran=None,
             temp=self.temp,
             headDirPath=self.headPathDir,
-            version=httping.DEFAULT_PROTOCOL_VERSION,
+            **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
         )
         hab = hby.makeHab(
             name=name,
             transferable=False,
-            version=httping.DEFAULT_PROTOCOL_VERSION,
-            kind=eventing.Kinds.cesr,
+            **vkw(version=httping.DEFAULT_PROTOCOL_VERSION,
+                  kind=eventing.Kinds.cesr),
         )
         dt = helping.nowIso8601()
 
@@ -362,7 +363,7 @@ class Watchery(doing.DoDoer):
                 eid=hab.pre,
                 role=kering.Roles.controller,
                 stamp=dt,
-                version=httping.DEFAULT_PROTOCOL_VERSION,
+                **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
             )
         )
         msgs.extend(
@@ -370,7 +371,7 @@ class Watchery(doing.DoDoer):
                 url=self.url,
                 scheme=self.scheme,
                 stamp=dt,
-                version=httping.DEFAULT_PROTOCOL_VERSION,
+                **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
             )
         )
         hab.psr.parse(ims=msgs)
@@ -479,7 +480,7 @@ class Watcher(doing.DoDoer):
             exc=self.exc,
             rvy=self.rvy,
             vry=self.verifier,
-            version=httping.DEFAULT_PROTOCOL_VERSION,
+            **vkw(version=httping.DEFAULT_PROTOCOL_VERSION),
         )
 
         self.oobiery = Oobiery(self.hby, rvy=self.rvy)
@@ -570,7 +571,7 @@ class SentinalDoer(doing.DoDoer):
 
     def watchWatched(self):
         """Launch a Sentinal for each enabled observed AID that is due for a check."""
-        for (_, _, oid), observed in self.hby.db.obvs.getTopItemIter(
+        for (_, _, oid), observed in topItemIter(self.hby.db.obvs, 
             keys=(
                 self.cid,
                 self.hab.pre,
@@ -592,7 +593,7 @@ class SentinalDoer(doing.DoDoer):
 
     def watchControllers(self):
         """Launch a Sentinal for the controller AID if it is due for a check."""
-        for (_, _), dater in self.db.cids.getTopItemIter(
+        for (_, _), dater in topItemIter(self.db.cids, 
             keys=(self.hab.pre, self.cid)
         ):
             if self.cid not in self.sentinals:
@@ -739,8 +740,8 @@ class CueDoer(doing.Doer):
                         pre=self.hab.pre,
                         route=f"/ksn/{self.hab.pre}",
                         data=asdict(ksr),
-                        version=httping.DEFAULT_PROTOCOL_VERSION,
-                        pvrsn=httping.DEFAULT_PROTOCOL_VERSION,
+                        **vkw(version=httping.DEFAULT_PROTOCOL_VERSION,
+                              pvrsn=httping.DEFAULT_PROTOCOL_VERSION),
                         kind=eventing.Kinds.cesr,
                     )
                     rep = dict(kin="reply", src=self.hab.pre, dest=self.aid, serder=rpy)
@@ -1215,7 +1216,7 @@ class WatcherStatusEnd:
         aids_data = {}
         latest_query_time = None
 
-        for (watcher_id, aid, wit), query_record in watcher.db.witq.getTopItemIter(
+        for (watcher_id, aid, wit), query_record in topItemIter(watcher.db.witq, 
             keys=(eid,)
         ):
 

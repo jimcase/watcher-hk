@@ -12,6 +12,11 @@ from dataclasses import dataclass
 from keri.core import coring
 from keri.db import dbing, koming, subing
 
+from watopnet.core.kericompat import komer
+
+
+
+
 
 @dataclass
 class Wat:
@@ -105,9 +110,9 @@ class Baser(dbing.LMDBer):
         """Reopen database and initialize sub-dbs."""
         super(Baser, self).reopen(**kwa)
 
-        self.ips = koming.Komer(db=self, subkey="ips.", klas=Requests)
-        self.wats = koming.Komer(db=self, subkey="wats.", klas=Wat)
+        self.ips = komer(db=self, subkey="ips.", klas=Requests)
+        self.wats = komer(db=self, subkey="wats.", klas=Wat)
         self.cids = subing.CesrSuber(db=self, subkey="cids.", klas=coring.Dater)
-        self.witq = koming.Komer(db=self, subkey="witq.", klas=WitnessQuery)
+        self.witq = komer(db=self, subkey="witq.", klas=WitnessQuery)
 
         return self.env

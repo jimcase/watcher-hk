@@ -125,7 +125,7 @@ class Reactant(doing.DoDoer):
             ims=self.remoter.rxbs,
             kvy=self.kvy,
             framed=True,
-            version=wat_httping.DEFAULT_PROTOCOL_VERSION,
+            **vkw(version=wat_httping.DEFAULT_PROTOCOL_VERSION),
         )
 
         super(Reactant, self).__init__(doers=doers, **kwa)
