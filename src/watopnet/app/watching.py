@@ -904,7 +904,14 @@ class Sentinal(doing.DoDoer):
             if kel:
                 witer.msgs.append(bytearray(kel))
 
+            # And it needs somewhere to put the answer. A witness only stores a forwarded
+            # message when it is itself one of the recipient's mailboxes, so name it as one:
+            # forwarding.forward() checks its own prefixes against the recipient's ends and
+            # drops the message otherwise. The controller role and location go too, so the
+            # reply can also be delivered directly where that is possible.
             where = bytearray()
+            where.extend(self.hab.makeEndRole(eid=wit, role=kering.Roles.mailbox))
+            where.extend(self.hab.replyEndRole(cid=self.hab.pre, role=kering.Roles.mailbox))
             where.extend(self.hab.replyEndRole(cid=self.hab.pre, role=kering.Roles.controller))
             for scheme in (self.hab.fetchUrls(self.hab.pre) or {}):
                 where.extend(self.hab.replyLocScheme(eid=self.hab.pre, scheme=scheme))
