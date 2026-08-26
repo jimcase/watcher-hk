@@ -831,7 +831,26 @@ class Sentinal(doing.DoDoer):
         self.oobi = oobi
         self.db = db
 
-        super(Sentinal, self).__init__(doers=[doing.doify(self.watch)], **opts)
+
+        # A witness answers a signed query by queueing the reply for whoever asked, not by
+        # returning it, so somebody has to collect it. Pollers are added per witness as they
+        # are discovered rather than up front: this watcher has no witnesses of its own, and
+        # the mailboxes that matter belong to the observed AID's.
+        self.mbx = indirecting.MailboxDirector(
+            hby=self.hby, topics=["/receipt", "/replay", "/reply"], witnesses=False
+        )
+        self.polled = set()
+
+        super(Sentinal, self).__init__(
+            doers=[self.mbx, doing.doify(self.watch)], **opts
+        )
+
+    def pollWitness(self, wit):
+        """Collect this witness's mailbox from now on, once."""
+        if wit in self.polled:
+            return
+        self.mbx.addPoller(hab=self.hab, witness=wit)
+        self.polled.add(wit)
 
     def queryWitnessState(self, wit, pre, tymth):
         """Ask one witness for an observed AID's key state.
@@ -896,7 +915,9 @@ class Sentinal(doing.DoDoer):
                 bytearray(self.hab.query(pre, src=wit, route="ksn", query=dict(s="0")))
             )
 
-            responseTymer = tyming.Tymer(tymth=tymth, duration=10.0)
+            # the reply travels through the witness's mailbox rather than back down this
+            # connection, so it takes a poll cycle or two to arrive
+            responseTymer = tyming.Tymer(tymth=tymth, duration=30.0)
             while not responseTymer.expired:
                 if self.hab.db.knas.get((pre, wit)) is not None:
                     return None
@@ -934,6 +955,7 @@ class Sentinal(doing.DoDoer):
         queryTimestamp = helping.nowIso8601()
 
         for wit in kever.wits:
+            self.pollWitness(wit)
             keys = (self.oid, wit)
             witQuery = basing.WitnessQuery(
                 watcher_id=self.hab.pre,
