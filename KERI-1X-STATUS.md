@@ -1,30 +1,43 @@
 # Running this watcher against a KERI 1.x stack
 
-Where the branch stands, and what the remaining piece is. Measured against
-`weboftrust/keri:1.1.26` witnesses and a KERIA on keri 1.2.12.
+Upstream tracks keripy master, which is the 2.x line, and declares protocol version 2.0. This
+branch runs against a 1.x stack as well, and was measured against `weboftrust/keri:1.1.26`
+witnesses with a KERIA on keri 1.2.12.
 
-## Working
+```
+responsive_witnesses: 5
+states = {'even': 5, 'ahead': 0, 'behind': 0, 'duplicitous': 0, 'unresponsive': 1}
+```
 
-Upstream tracks keripy master, which is the 2.x line, and declares protocol version 2.0.
-`kericompat` adapts the four differences (Komer's dataclass keyword, `getTopItemIter` vs
-`getItemIter`, the `version`/`pvrsn` arguments, CESR-native `kind`) and detects which line is
-installed, so the same source runs on either.
+That is the observed AID's own witnesses answering a key state query and being classified.
+Before this branch the same stack gave six unresponsive.
 
-With that, against a 1.x stack the watcher boots, registers an AID, resolves its OOBI, builds
-the KEL, launches a sentinel, discovers the observed AID's witnesses and fills in
-`GET /watchers/{eid}/status`.
+## What the two lines disagree about
 
-The query itself was witness-hk specific: `GET /ksn`, which a keripy witness answers with 404.
-It is still tried first, and on a 404 the watcher now sends a signed `ksn` query instead, which
-every witness understands and accepts.
+`kericompat` adapts four differences and detects which keri is installed, so the same source
+runs on either line rather than being pinned to one.
 
-## The remaining piece
+| | 1.x | 2.x |
+| --- | --- | --- |
+| `Komer`'s dataclass argument | `schema=` | `klas=` |
+| iterate a key prefix | `getItemIter` | `getTopItemIter` |
+| `version=` / `pvrsn=` | absent, 1.x speaks v1 only | accepted |
+| `kind=Kinds.cesr` | absent, KELs are JSON | accepted |
 
-The reply never arrives, and the reason is not the query.
+## Asking a witness that is not witness-hk
 
-A keripy witness answers a `qry` asynchronously. Only route `mbx` gets an event stream back;
-every other route gets 204 and nothing, so the reply is forwarded rather than returned.
-`forwarding.forward()` stores it only when the witness is one of the recipient's mailboxes:
+`GET /ksn` is a witness-hk route and a keripy witness answers it with 404. It is still tried
+first, so nothing changes for witness-hk, and on a 404 the watcher sends a signed `ksn` query
+instead, which every witness understands.
+
+That reply is not returned on the same connection. Only a `qry` with route `mbx` gets an event
+stream back; every other route gets 204 and the answer is forwarded, so each sentinel also
+polls the mailboxes of the witnesses it queries.
+
+## Why the watcher needs witnesses of its own
+
+Forwarding is conditional. `forwarding.forward()` stores a message only when the witness is
+itself one of the recipient's mailboxes:
 
 ```python
 owits = oset(ends.keys())
@@ -32,34 +45,31 @@ if self.mbx and owits.intersection(hab.prefixes):
     self.mbx.storeMsg(topic=f"{recp}/{topic}", msg=msg)
 ```
 
-This watcher's own AID is created with no witnesses, and a witness will not act for an AID it
-does not witness. The same rule is visible in the OOBI endpoint, which is the cheapest way to
-see it:
+A witness will not act for an AID it does not witness. The same rule shows in the OOBI
+endpoint, which is the cheapest place to observe it: it answers 406, "not allowed to respond",
+for any AID outside its own and the ones it witnesses.
 
-```python
-elif match := owits.intersection(self.hby.prefixes):   # we are a witness for it
-    ...
-else:
-    rep.status = falcon.HTTP_NOT_ACCEPTABLE            # 406
-```
+So `wits` in the config is not a preference. Without it the watcher asks questions nobody can
+answer. Three things follow from adding it:
 
-Measured, same witness, same client:
+- **The AID becomes transferable.** A non-transferable one cannot carry witnesses at all; keri
+  rejects the inception with a `ValidationError`. Configure witnesses and it is transferable,
+  leave them out and nothing changes.
+- **The config is actually read.** `Configer` needs `reopen` to open the file and the same
+  `base` as the rest of the process. With neither, `.get()` returned `{}` and every setting,
+  `curls` included, fell back to its default in silence. This is why the watcher used to
+  advertise `0.0.0.0` instead of its configured URL.
+- **The OOBIs are resolved before receipting.** `Habery` queues `iurls` and nothing resolves
+  them on its own, and asking for receipts before the witness endpoints are known raises
+  `ConfigurationError` and takes the watcher down with it.
 
-| AID | witnessed by it | OOBI |
-| --- | --- | --- |
-| watcher's own | no | 406 |
-| any KERIA-issued AID | yes | 200 |
-| a test AID created with `wits=[thatWitness]` | yes | 200, 597 bytes |
+## Measured, not assumed
 
-So the fix is that the watcher's AID has to be witnessed by the witnesses it intends to query,
-which is how a KERIA agent receives anything. That is a change to how the watcher is
-provisioned, not another compatibility shim: it needs a witness set to be configured, and
-receipting at startup.
+Each of these was checked rather than reasoned about, and two corrected an earlier guess:
 
-Ruled out along the way, each with a measurement rather than a guess: the wait being too short
-(10s and 30s behave the same), the witness declining for want of receipts on the observed AID
-(it holds 6 against a toad of 3), and `makeEndRole` failing on a non-transferable AID (it
-returns 418 bytes; an earlier zero reading was `psr.parse` draining the bytearray).
-
-Anything already using witness-hk is unaffected: the `/ksn` path is unchanged and still tried
-first.
+| Suspected | Result |
+| --- | --- |
+| the wait for the reply was too short | 10s and 30s behave the same |
+| the witness declines for want of receipts | it holds 6 against a toad of 3 |
+| `makeEndRole` fails on a non-transferable AID | it returns 418 bytes; an earlier zero was `psr.parse` draining the bytearray |
+| a 406 OOBI means the endpoint was not stored | it means "I do not witness this AID" |

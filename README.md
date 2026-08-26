@@ -58,12 +58,23 @@ The watcher server reads a KERI config file. A sample is provided at `scripts/ke
   "dt": "2022-01-20T12:57:59.823350+00:00",
   "watopnet": {
     "dt": "2022-01-20T12:57:59.823350+00:00",
-    "curls": ["http://localhost:7632/"]
-  }
+    "curls": ["http://localhost:7632/"],
+    "wits": ["BBilc4-L3tFUnfM_wJr4S4OJanAv_VmF_dJNN6vkf2Ha"],
+    "toad": 1
+  },
+  "iurls": ["http://witness.example:5642/oobi/BBilc4-L3tFUnfM_wJr4S4OJanAv_VmF_dJNN6vkf2Ha/controller?role=witness"]
 }
 ```
 
 The `curls` field sets the URL(s) this watcher advertises externally. Place your config file in a directory you will pass to `--config-dir`.
+
+`wits` names the witnesses this watcher's own AID is inceptioned with, and `toad` the threshold if you want something other than the default. They matter more than they look: a witness forwards a reply only for an AID it witnesses, so a watcher without them can send a key state query and never hear the answer. Give it witnesses and its AID becomes transferable, since a non-transferable one cannot carry any; leave them out and it behaves as before.
+
+`iurls` are the OOBIs for those witnesses. They are resolved at startup, and the inception is receipted before the watcher begins polling, which is logged:
+
+```
+INFO  Inception of EGiV270JMjSIjVumViWtwUmq_NjatwtEE8Fm7C0cqTSO receipted by its witnesses
+```
 
 > **Note:** `--config-dir` must point to the directory *above* `keri/cf/` — KERI appends `keri/cf/` internally when locating `watopnet.json`. For local dev this is the `scripts/` directory; for production it is wherever `keri/cf/watopnet.json` lives one level up.
 
